@@ -115,8 +115,57 @@ jobs:
           path: src-tauri/target/release/bundle/**
           if-no-files-found: error
 
-      - name: Publicar release (apenas em tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+  # Job único de release: junta os instaladores das 3 plataformas e
+  # publica a Release na tag v* (evita corrida entre jobs do matrix).
+  release:
+    name: Publicar Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v7
+
+      - name: Baixar instaladores das 3 plataformas
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sora-editor-*
+          merge-multiple: true
+          path: dist
+
+      - name: Listar instaladores
+        run: find dist -type f | sort
+
+      - name: Publicar release com os instaladores
         uses: softprops/action-gh-release@v3
         with:
-          files: src-tauri/target/release/bundle/**
+          generate_release_notes: true
+          body: |
+            ## 🎬 Sora Editor v1.0.0 — primeira release
+
+            Editor de vídeo **desktop** ultraleve (Tauri + Rust) com a
+            facilidade do Filmora e o poder do Premiere.
+
+            ### Instalações (em anexo)
+            | Plataforma | Arquivo |
+            |---|---|
+            | 🪟 Windows | `Sora Editor_1.0.0_x64-setup.exe` (NSIS) e `.msi` |
+            | 🍎 macOS | `.dmg` (Apple Silicon) |
+            | 🐧 Linux | `.AppImage` e `.deb` (Ubuntu/Debian) |
+
+            ### O que tem nesta versão
+            - Tela inicial estilo Filmora: New Project, proporção, Instant Mode e projetos recentes
+            - Timeline com trilhas V2/V1/A1, régua, filmstrip e playhead
+            - Corte, divisão (C), duplicar, excluir, undo/redo e autosave
+            - Filtros, transições, textos e propriedades de clipe
+            - Exportação WebM (VP9/Opus) em 3 níveis de qualidade + snapshot PNG
+            - Núcleo Rust (`sora-core`) validando o projeto ao salvar
+            - Atalhos: Espaço, J/K/L, setas, Ctrl+S, Ctrl+E…
+
+            ### Limitações desta v1
+            - Exportação WebM em tempo real (MP4/FFmpeg fica para a v2)
+            - Mídias não são embutidas no `.sora.json` — reimporte ao reabrir
+          files: |
+            dist/**/*
