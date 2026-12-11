@@ -1,0 +1,76 @@
+# ════════════════════════════════════════════════════════════════════════
+# Sora Editor — compila o app desktop (Tauri + Rust) via GitHub Actions
+# Gera instaladores para Windows, macOS e Linux a cada push na main
+# e em tags v* (releases). Também pode ser executado manualmente
+# (aba Actions → "Build Sora Editor" → Run workflow).
+# ════════════════════════════════════════════════════════════════════════
+name: Build Sora Editor
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+          - os: macos-latest
+          - os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Instalar Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Instalar dependências do sistema (Linux)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Instalar dependências JS (Tauri CLI)
+        run: npm ci
+
+      - name: Compilar o app (Tauri build)
+        run: npx tauri build
+
+      - name: Enviar instaladores como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: sora-editor-${{ matrix.os }}
+          path: src-tauri/target/release/bundle/**
+          if-no-files-found: error
+
+      - name: Publicar release (apenas em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: src-tauri/target/release/bundle/**

@@ -1,70 +1,106 @@
 # 🎬 Sora Editor
 
-Editor de vídeo **extremamente leve** com a facilidade do **Filmora** e o poder do **Premiere** — feito para rodar bem até em máquinas fracas.
+Editor de vídeo **desktop** extremamente leve com a facilidade do **Filmora** e o poder do **Premiere** — feito para rodar bem até em máquinas fracas.
 
-> **Filosofia:** interface familiar (quem já usou Filmora se vira em 1 minuto), motor de timeline profissional (trilhas, corte, divisão, transições, filtros) e **zero dependências pesadas** — a v1 é HTML/CSS/JavaScript puro, sem frameworks, sem build, sem instalação.
+> **Filosofia:** interface familiar (quem já usou Filmora se vira em 1 minuto), motor de timeline profissional (trilhas, corte, divisão, transições, filtros) e **núcleo em Rust** com app desktop via **Tauri** — sem frameworks pesados, sem Electron gigante.
 
 ---
 
-## ✨ O que a v1 já faz
+## 📥 Baixar o app (sem compilar)
+
+O **GitHub Actions** compila automaticamente o app para **Windows, macOS e Linux** a cada push na `main`:
+
+1. Acesse a aba **Actions** do repositório → workflow **"Build Sora Editor"**
+2. Clique no build mais recente → **Artifacts** (na parte de baixo da página)
+3. Baixe o instalador do seu sistema:
+   - **Windows:** `sora-editor-windows-latest` → `.msi` / `.exe` (NSIS)
+   - **macOS:** `sora-editor-macos-latest` → `.dmg`
+   - **Linux:** `sora-editor-ubuntu-22.04` → `.AppImage` / `.deb`
+
+> 💡 Para publicar uma **Release** com os instaladores, crie uma tag: `git tag v1.0.0 && git push origin v1.0.0`
+
+## ✨ O que o app já faz
 
 | Recurso | Descrição |
 |---|---|
-| 📁 **Importar mídia** | Vídeo, imagem e áudio — por botão ou arrastar e soltar na janela |
-| 🎞️ **Timeline estilo Filmora** | 3 trilhas (V2, V1, A1), régua, cursor, zoom, arrastar clipes entre trilhas |
+| 🏠 **Tela inicial estilo Filmora** | Create Project, proporção (16:9, 9:16, 1:1, 4:3), Instant Mode e projetos recentes |
+| 📁 **Importar mídia** | Vídeo, imagem e áudio — por botão ou arrastar e soltar |
+| 🎞️ **Timeline estilo Filmora** | 3 trilhas (V2, V1, A1) com filmstrip de miniaturas, forma de onda, régua com timecode, cursor vermelho, zoom, bloquear/silenciar/ocultar trilhas |
 | ✂️ **Cortar e dividir** | Arrastar bordas do clipe para cortar · tecla `C` divide no cursor |
-| ▶️ **Pré-visualização em tempo real** | Canvas com composição de camadas, filtros e transições |
+| ▶️ **Player em tempo real** | Composição de camadas, filtros e transições no canvas (com qualidade Full/½/¼) |
 | 🎨 **Filtros** | Preto e branco, sépia, quente, frio, vintage, vívido, suave |
 | ✨ **Transições** | Fade, deslizar, zoom e dissolver na entrada do clipe |
 | 🔤 **Textos** | Título, legenda e créditos sobre o vídeo (fonte, tamanho, cor) |
-| ⚙️ **Propriedades** | Posição, escala, rotação, opacidade, volume, velocidade (0.25×–4×) |
-| ↩️ **Desfazer / Refazer** | Histórico completo (Ctrl+Z / Ctrl+Y) + autosave no navegador |
-| 💾 **Salvar projeto** | Arquivo `.sora.json` (reabra e reimporte as mídias) |
+| ⚙️ **Propriedades + Project Info** | Posição, escala, rotação, opacidade, volume, velocidade (0.25×–4×) + dados do projeto |
+| ↩️ **Desfazer / Refazer** | Histórico completo (Ctrl+Z / Ctrl+Y) + autosave |
+| 💾 **Salvar projeto** | Arquivo `.sora.json`, validado pelo **núcleo Rust** ao salvar |
 | ⬆️ **Exportar** | WebM (VP9/Opus) com vídeo + áudio, em 3 níveis de qualidade |
-| ⌨️ **Atalhos** | Espaço, J/K/L, setas, Home/End, Ctrl+S, Ctrl+E… (menu *Projeto → Atalhos*) |
-| 🖥️ **Resoluções** | 480p leve, 720p, 1080p, quadrado e vertical (9:16) |
+| 📷 **Snapshot** | Salvar o frame atual como imagem PNG |
+| ⌨️ **Atalhos** | Espaço, J/K/L, setas, Home/End, Ctrl+S, Ctrl+E… (menu *Tools → Keyboard Shortcuts*) |
 
 ## 🚀 Como usar
 
-Basta abrir o `index.html` no navegador — **não precisa instalar nada**:
+1. Abra o app → **New Project** (escolha a proporção) ou **Instant Mode** para a demo
+2. **Import Media** → arraste os arquivos para a timeline
+3. Edite (corte, divida, aplique filtros/textos) e clique em **Export**
 
-```bash
-# opção 1: servidor local simples (recomendado)
-python3 -m http.server 8000
-# abra http://localhost:8000
+> 💡 O app também funciona no **navegador** (modo web): sirva a pasta `src/` com `python3 -m http.server 8000` e abra `http://localhost:8000`.
 
-# opção 2: Node
-npx serve .
-```
-
-Fluxo básico: **Importar mídia → arrastar para a timeline → editar → Exportar**.
-
-> 💡 Clique em **Demo** (painel esquerdo ou menu *Projeto*) para ver o editor funcionando sem importar nada.
-
-## 🦀 Arquitetura (por que é tão leve)
+## 🦀 Arquitetura
 
 ```
 Sora-editor-/
-├── index.html          # estrutura da interface (estilo Filmora)
-├── css/styles.css      # tema escuro, CSS puro (~10 KB)
-├── js/app.js           # motor do editor — JS puro, zero dependências (~40 KB)
-├── core/               # núcleo em Rust (versão desktop)
+├── src/                    # interface (WebView do Tauri / navegador)
+│   ├── index.html          # tela inicial + editor (estilo Filmora)
+│   ├── css/styles.css      # tema escuro, CSS puro
+│   └── js/app.js           # motor do editor — JS puro, zero dependências
+├── core/                   # núcleo em Rust (sora-core)
 │   ├── Cargo.toml
 │   └── src/
-│       ├── lib.rs      # API pública
-│       ├── project.rs  # modelo de projeto/clipes (serde JSON)
-│       ├── timeline.rs # dividir, mover, cortar, sobreposição
-│       └── export.rs   # comando FFmpeg (H.264/AAC, preset "veryfast")
-└── src-tauri/          # config Tauri p/ empacotar como app desktop
+│       ├── lib.rs          # API pública
+│       ├── project.rs      # modelo de projeto/clipes (lê o JSON do frontend)
+│       ├── timeline.rs     # dividir, mover, cortar, sobreposição
+│       └── export.rs       # comando FFmpeg (H.264/AAC, preset "veryfast")
+├── src-tauri/              # app desktop (Tauri 2)
+│   ├── Cargo.toml
+│   ├── tauri.conf.json
+│   ├── capabilities/
+│   ├── icons/              # ícones gerados por scripts/generate_icon.py
+│   └── src/main.rs         # comandos Rust (app_version, project_duration…)
+├── scripts/
+│   └── generate_icon.py    # gera PNG/ICO/ICNS dos ícones
+├── .github/workflows/
+│   └── build.yml           # compila Windows/macOS/Linux via GitHub Actions
+└── package.json            # Tauri CLI (dev)
 ```
 
-**Por que Rust no núcleo?** A v1 web é propositalmente simples (roda em qualquer máquina, sem build). O núcleo Rust (`core/`) já implementa o mesmo modelo de projeto com tempos em milissegundos e a exportação via FFmpeg — base da **v2 desktop (Tauri)**, que exportará MP4 muito mais rápido que o tempo real, sem travar a máquina.
+**Por que Tauri + Rust?** O app final pesa ~10 MB (contra ~150 MB de um Electron), abre rápido e roda bem em máquinas fracas. O núcleo Rust já implementa o modelo de projeto e a exportação via FFmpeg — base da **v2**, que exportará MP4 (H.264) muito mais rápido que o tempo real.
+
+## 🔧 Desenvolvimento
+
+**Pré-requisitos:** [Rust](https://rustup.rs/) + [Node.js](https://nodejs.org/) 20+
+
+```bash
+npm ci                 # instala o Tauri CLI
+npm run dev            # roda o app em modo desenvolvimento
+npm run build          # compila o app (instaladores em src-tauri/target/release/bundle/)
+```
+
+**Testar o núcleo Rust:**
+```bash
+cd core && cargo test
+```
+
+**Regenerar os ícones:**
+```bash
+python3 scripts/generate_icon.py
+```
 
 ## 🗺️ Roadmap
 
-- [x] **v1.0** — Editor web completo: timeline, filtros, transições, textos, exportação WebM
-- [ ] **v1.1** — Transições entre clipes (`xfade`), keyframes, marcadores, formas de onda de áudio
-- [ ] **v2.0** — App desktop Tauri + núcleo Rust + FFmpeg (MP4 H.264, exportação acelerada)
+- [x] **v1.0** — App desktop Tauri: tela inicial, timeline, filtros, transições, textos, exportação WebM
+- [ ] **v1.1** — Transições entre clipes (`xfade`), keyframes, marcadores, forma de onda real do áudio
+- [ ] **v2.0** — Exportação MP4 via FFmpeg (núcleo Rust), muito mais rápida que o tempo real
 - [ ] **v2.1** — Efeitos de movimento, estabilização, legendas automáticas
 - [ ] **v3.0** — IA: cortes automáticos, remoção de silêncio, legendas por voz
 
@@ -73,11 +109,12 @@ Sora-editor-/
 ```json
 {
   "app": "Sora Editor",
-  "version": 1,
+  "version": 2,
   "project": {
     "name": "Meu vídeo",
     "width": 1280,
     "height": 720,
+    "fps": 30,
     "clips": [
       { "id": "abc123", "type": "video", "mediaId": "...", "name": "clipe",
         "track": "V1", "start": 0, "duration": 8.5, "trimStart": 1.2,
@@ -89,11 +126,6 @@ Sora-editor-/
 ```
 
 As mídias são vinculadas **pelo nome do arquivo** — ao reabrir um projeto, reimporte os mesmos arquivos.
-
-## 🔧 Desenvolvimento
-
-- **Web (v1):** edite `index.html`, `css/styles.css` e `js/app.js` — recarregue a página. Sem build, sem dependências.
-- **Rust (núcleo):** `cd core && cargo test` (requer [Rust](https://rustup.rs/)).
 
 ## 📜 Licença
 

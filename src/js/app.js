@@ -1,7 +1,8 @@
 "use strict";
 /* ════════════════════════════════════════════════════════════════════════
-   SORA EDITOR v1 — motor do editor (JavaScript puro, zero dependências)
+   SORA EDITOR v2 (desktop) — motor do editor
    Interface estilo Filmora · motor de timeline estilo Premiere
+   Roda no WebView do Tauri (app desktop) ou no navegador (modo web).
    ════════════════════════════════════════════════════════════════════════ */
 
 // ─────────────────────────── Utilidades ───────────────────────────
@@ -9,7 +10,6 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const FPS = 30;
 
 function fmtTime(s) {
   s = Math.max(0, s);
@@ -17,10 +17,20 @@ function fmtTime(s) {
   return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
 }
 function fmtTC(s) {
+  const fps = state.project.fps || 30;
   s = Math.max(0, s);
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  const sec = Math.floor(s % 60), f = Math.floor((s % 1) * FPS);
+  const sec = Math.floor(s % 60), f = Math.floor((s % 1) * fps);
   return [h, m, sec, f].map((n) => String(n).padStart(2, "0")).join(":");
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// PRNG com semente (para formas de onda determinísticas)
+function seededRandom(seedStr) {
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) { h ^= seedStr.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h ^= h >>> 13; return ((h >>> 0) % 1000) / 1000; };
 }
 
 // ─────────────────────────── Presets ───────────────────────────
@@ -42,27 +52,32 @@ const TRANSITIONS = [
   { id: "dissolve", name: "Dissolver" },
 ];
 const TRACKS = ["V2", "V1", "A1"];
-const TRACK_ORDER = { V1: 0, V2: 1, A1: -1 }; // ordem de desenho (maior = por cima)
+const TRACK_ORDER = { V1: 0, V2: 1, A1: -1 };
+const ASPECTS = { "16:9": [1280, 720], "9:16": [720, 1280], "1:1": [960, 960], "4:3": [960, 720] };
 
 // ─────────────────────────── Estado ───────────────────────────
 const state = {
   project: null,
-  media: [],            // { id, name, type, url, duration, el, thumb }
+  media: [],
   playhead: 0,
   playing: false,
   selectedId: null,
-  zoom: 20,             // px por segundo
+  zoom: 20,
   masterVolume: 0.8,
+  qualityScale: 1,
   history: [],
   historyIdx: -1,
-  dirty: true,          // preview precisa redesenhar
+  dirty: true,
+  trackState: {
+    V2: { locked: false, muted: false, hidden: false },
+    V1: { locked: false, muted: false, hidden: false },
+    A1: { locked: false, muted: false, hidden: false },
+  },
 };
 
-function newProject(name = "Projeto sem título") {
-  return {
-    name, width: 1280, height: 720,
-    clips: [],          // { id, type, mediaId, name, track, start, duration, trimStart, trimEnd, ... }
-  };
+function newProject(name = "Untitled", aspect = "16:9") {
+  const [w, h] = ASPECTS[aspect] || ASPECTS["16:9"];
+  return { name, width: w, height: h, fps: 30, clips: [] };
 }
 state.project = newProject();
 
@@ -74,7 +89,18 @@ function projectDuration() {
 function getClip(id) { return state.project.clips.find((c) => c.id === id) || null; }
 function getMedia(id) { return state.media.find((m) => m.id === id) || null; }
 
-// ─────────────────────────── Histórico (desfazer/refazer) ───────────────────────────
+// ─────────────────────────── Ponte Tauri (app desktop) ───────────────────────────
+async function tauriInvoke(cmd, args = {}) {
+  try {
+    if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
+      return await window.__TAURI__.core.invoke(cmd, args);
+    }
+  } catch (e) { console.warn("[Sora] Tauri invoke falhou:", cmd, e); }
+  return null;
+}
+const isDesktop = () => !!(window.__TAURI__ && window.__TAURI__.core);
+
+// ─────────────────────────── Histórico ───────────────────────────
 function pushHistory() {
   const snap = JSON.stringify(state.project);
   state.history = state.history.slice(0, state.historyIdx + 1);
@@ -97,8 +123,6 @@ function redo() {
   afterProjectChange();
 }
 function updateUndoButtons() {
-  $("#btn-undo").disabled = state.historyIdx <= 0;
-  $("#btn-redo").disabled = state.historyIdx >= state.history.length - 1;
   $("#btn-undo").style.opacity = state.historyIdx <= 0 ? 0.4 : 1;
   $("#btn-redo").style.opacity = state.historyIdx >= state.history.length - 1 ? 0.4 : 1;
 }
@@ -106,24 +130,105 @@ function afterProjectChange() {
   if (state.selectedId && !getClip(state.selectedId)) state.selectedId = null;
   renderTimeline();
   renderProperties();
-  syncResolutionUI();
+  updateProjectInfo();
   state.dirty = true;
   updateUndoButtons();
 }
 
-// ─────────────────────────── Autosave (localStorage) ───────────────────────────
+// ─────────────────────────── Autosave + projetos recentes ───────────────────────────
 function autosave() {
   try { localStorage.setItem("sora-autosave", JSON.stringify(state.project)); } catch (e) { /* sem espaço */ }
+  const ind = $("#save-indicator");
+  if (ind) { ind.textContent = "✓"; ind.style.opacity = 1; }
 }
-function loadAutosave() {
+function getRecent() {
+  try { return JSON.parse(localStorage.getItem("sora-recent") || "[]"); } catch (e) { return []; }
+}
+function addRecent() {
   try {
-    const raw = localStorage.getItem("sora-autosave");
-    if (!raw) return false;
-    const p = JSON.parse(raw);
-    if (p && Array.isArray(p.clips) && p.clips.length) { state.project = p; return true; }
-  } catch (e) { /* corrompido */ }
-  return false;
+    const list = getRecent().filter((r) => r.name !== state.project.name);
+    list.unshift({
+      name: state.project.name,
+      date: new Date().toLocaleString("pt-BR"),
+      project: state.project,
+    });
+    localStorage.setItem("sora-recent", JSON.stringify(list.slice(0, 12)));
+  } catch (e) { /* sem espaço */ }
+  renderRecent();
 }
+function renderRecent() {
+  const list = getRecent();
+  const box = $("#recent-list");
+  if (!list.length) {
+    box.innerHTML = `<div class="recent-empty"><div class="empty-icon">📦</div>
+      <p>Recent Project</p><p class="hint">Nenhum projeto recente — crie um novo para começar</p></div>`;
+    return;
+  }
+  box.innerHTML = "";
+  list.forEach((r, i) => {
+    const card = document.createElement("div");
+    card.className = "recent-card";
+    card.innerHTML = `<div class="rc-name">${escapeHtml(r.name)}</div>
+      <div class="rc-date">${escapeHtml(r.date)} · ${r.project.clips.length} clipes</div>
+      <button class="rc-del" title="Remover da lista">✕</button>`;
+    card.addEventListener("click", () => { openProject(r.project); });
+    card.querySelector(".rc-del").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const l = getRecent(); l.splice(i, 1);
+      localStorage.setItem("sora-recent", JSON.stringify(l));
+      renderRecent();
+    });
+    box.appendChild(card);
+  });
+}
+
+// ─────────────────────────── Telas (Startup / Editor) ───────────────────────────
+function showStartup() {
+  setPlaying(false);
+  addRecent();
+  $("#editor").hidden = true;
+  $("#startup").hidden = false;
+  renderRecent();
+}
+function openEditor() {
+  $("#startup").hidden = true;
+  $("#editor").hidden = false;
+  $("#project-name").textContent = state.project.name;
+  renderTimeline();
+  renderProperties();
+  updateProjectInfo();
+  state.dirty = true;
+}
+function openProject(project) {
+  pushHistory();
+  state.project = project;
+  state.selectedId = null;
+  state.playhead = 0;
+  afterProjectChange();
+  openEditor();
+}
+function createProjectFromStartup(demo = false) {
+  const aspect = $("#aspect-select").value;
+  state.project = newProject("Untitled", aspect);
+  state.selectedId = null;
+  state.playhead = 0;
+  state.history = []; state.historyIdx = -1;
+  pushHistory();
+  openEditor();
+  if (demo) loadDemoContent();
+}
+
+$("#btn-new-project").addEventListener("click", () => createProjectFromStartup(false));
+$("#promo-demo").addEventListener("click", () => createProjectFromStartup(true));
+$$(".mode-card").forEach((card) => card.addEventListener("click", () => {
+  if (card.dataset.mode === "instant") createProjectFromStartup(true);
+  else alert("Este modo chega na v2.0 — por enquanto use o Instant Mode ou crie um projeto normal! 🎬");
+}));
+$$(".startup-nav-item").forEach((b) => b.addEventListener("click", () => {
+  $$(".startup-nav-item").forEach((x) => x.classList.toggle("active", x === b));
+  if (b.dataset.nav !== "create") alert("Esta seção chega na v2.0 — crie um projeto local para começar! 🎬");
+}));
+$("#btn-open-project").addEventListener("click", () => $("#project-input").click());
 
 // ═══════════════════════════ IMPORTAÇÃO DE MÍDIA ═══════════════════════════
 function detectType(file) {
@@ -150,7 +255,7 @@ async function importFiles(files) {
       });
       if (type === "video") media.thumb = await makeVideoThumb(el);
     } else {
-      media.duration = 10; // imagens: duração padrão do clipe
+      media.duration = 10;
       media.thumb = url;
     }
     state.media.push(media);
@@ -173,7 +278,7 @@ function makeVideoThumb(el) {
     el.muted = true;
     el.currentTime = Math.min(1, (el.duration || 2) * 0.1);
     el.onseeked = () => { done(); el.muted = wasMuted; };
-    setTimeout(() => { done(); el.muted = wasMuted; }, 1500); // fallback
+    setTimeout(() => { done(); el.muted = wasMuted; }, 1500);
   });
 }
 
@@ -203,10 +308,6 @@ function renderMediaItem(media) {
     e.dataTransfer.effectAllowed = "copy";
   });
   grid.appendChild(div);
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 // ─────────────────────────── Criar clipes ───────────────────────────
@@ -264,6 +365,7 @@ function addColorClip(hue, name, start, duration) {
 function splitClipAt(clipId, time) {
   const clip = getClip(clipId);
   if (!clip || time <= clip.start + 0.05 || time >= clip.start + clip.duration - 0.05) return false;
+  if (state.trackState[clip.track].locked) { alert("Trilha bloqueada (🔒). Desbloqueie para editar."); return false; }
   pushHistory();
   const offset = time - clip.start;
   const right = baseClip({
@@ -284,11 +386,10 @@ function splitClipAt(clipId, time) {
 function splitAtPlayhead() {
   const clip = getClip(state.selectedId);
   if (clip && splitClipAt(clip.id, state.playhead)) return;
-  // sem seleção: divide todos os clipes sob o cursor
   let any = false;
   for (const c of [...state.project.clips]) {
     if (state.playhead > c.start + 0.05 && state.playhead < c.start + c.duration - 0.05) {
-      splitClipAt(c.id, state.playhead); any = true;
+      if (splitClipAt(c.id, state.playhead)) any = true;
     }
   }
   if (!any) alert("Posicione o cursor sobre um clipe para dividir.");
@@ -297,6 +398,7 @@ function splitAtPlayhead() {
 function deleteSelected() {
   const clip = getClip(state.selectedId);
   if (!clip) return;
+  if (state.trackState[clip.track].locked) { alert("Trilha bloqueada (🔒). Desbloqueie para editar."); return; }
   pushHistory();
   state.project.clips = state.project.clips.filter((c) => c.id !== clip.id);
   state.selectedId = null;
@@ -313,14 +415,27 @@ function duplicateSelected() {
   afterProjectChange();
 }
 
-// ═══════════════════════════ TIMELINE (render + arrastar) ═══════════════════════════
+// ═══════════════════════════ TIMELINE ═══════════════════════════
 const laneEls = { V2: $("#lane-V2"), V1: $("#lane-V1"), A1: $("#lane-A1") };
+
+function drawWaveform(canvas, seedStr, color) {
+  const w = canvas.width = Math.max(20, canvas.clientWidth || 100);
+  const h = canvas.height = 16;
+  const ctx = canvas.getContext("2d");
+  const rnd = seededRandom(seedStr);
+  ctx.fillStyle = color;
+  const bars = Math.floor(w / 3);
+  for (let i = 0; i < bars; i++) {
+    const bh = 2 + rnd() * (h - 4);
+    ctx.fillRect(i * 3, (h - bh) / 2, 2, bh);
+  }
+}
 
 function renderTimeline() {
   const dur = projectDuration();
   const content = $("#timeline-content");
-  const width = Math.max(dur * state.zoom + 200, $("#timeline-scroll").clientWidth - 56);
-  content.style.width = width + 56 + "px";
+  const width = Math.max(dur * state.zoom + 200, $("#timeline-scroll").clientWidth - 64);
+  content.style.width = width + 64 + "px";
   renderRuler(dur, width);
   for (const t of TRACKS) laneEls[t].innerHTML = "";
   const sorted = [...state.project.clips].sort((a, b) => a.start - b.start);
@@ -330,8 +445,19 @@ function renderTimeline() {
     el.dataset.clipId = clip.id;
     el.style.left = clip.start * state.zoom + "px";
     el.style.width = Math.max(8, clip.duration * state.zoom) + "px";
-    el.innerHTML = `<span class="clip-name">${escapeHtml(clip.name)}</span>
+    // filmstrip (miniaturas repetidas) para vídeo/imagem
+    if ((clip.type === "video" || clip.type === "image") && clip.mediaId) {
+      const media = getMedia(clip.mediaId);
+      if (media && media.thumb) el.style.backgroundImage = `url(${media.thumb})`;
+    }
+    el.innerHTML = `<span class="clip-name">${clip.type === "video" ? "▶ " : clip.type === "audio" ? "🎵 " : clip.type === "text" ? "T " : ""}${escapeHtml(clip.name)}</span>
       <div class="trim-handle left"></div><div class="trim-handle right"></div>`;
+    if (clip.type === "video" || clip.type === "audio") {
+      const wave = document.createElement("canvas");
+      wave.className = "wave";
+      el.appendChild(wave);
+      requestAnimationFrame(() => drawWaveform(wave, clip.id, clip.type === "audio" ? "#7db4ff" : "rgba(255,255,255,.55)"));
+    }
     el.addEventListener("pointerdown", (e) => startClipDrag(e, clip));
     laneEls[clip.track].appendChild(el);
   }
@@ -348,7 +474,7 @@ function renderRuler(dur, width) {
     tick.className = "tick"; tick.style.left = t * state.zoom + "px";
     const label = document.createElement("div");
     label.className = "tick-label"; label.style.left = t * state.zoom + "px";
-    label.textContent = fmtTime(t);
+    label.textContent = fmtTC(t);
     ruler.append(tick, label);
   }
 }
@@ -358,11 +484,10 @@ function updatePlayheadUI() {
   $("#timecode").textContent = fmtTC(state.playhead);
   const dur = projectDuration();
   $("#duration-label").textContent = `${fmtTime(state.playhead)} / ${fmtTime(dur)}`;
-  const slider = $("#seek-slider");
-  slider.value = dur > 0 ? (state.playhead / dur) * 100 : 0;
+  $("#seek-slider").value = dur > 0 ? (state.playhead / dur) * 100 : 0;
+  updateProjectInfo();
 }
 
-// clique na régua → mover cursor
 $("#ruler").addEventListener("pointerdown", (e) => {
   const rect = $("#ruler").getBoundingClientRect();
   seekTo(clamp((e.clientX - rect.left) / state.zoom, 0, projectDuration()));
@@ -378,9 +503,9 @@ function seekTo(t) {
   updatePlayheadUI();
 }
 
-// ── Arrastar / cortar clipes ──
 function startClipDrag(e, clip) {
   e.preventDefault();
+  if (state.trackState[clip.track].locked) { alert("Trilha bloqueada (🔒). Desbloqueie para editar."); return; }
   state.selectedId = clip.id;
   renderTimeline(); renderProperties();
   const handle = e.target.classList.contains("trim-handle")
@@ -396,7 +521,6 @@ function startClipDrag(e, clip) {
     if (Math.abs(ev.clientX - startX) > 2 || Math.abs(ev.clientY - startY) > 2) moved = true;
     if (handle === "move") {
       clip.start = Math.max(0, orig.start + dt);
-      // troca de trilha por arraste vertical
       const laneRect = laneEls[orig.track].getBoundingClientRect();
       const relY = ev.clientY - laneRect.top;
       if (relY < -20 && orig.track === "V1") clip.track = "V2";
@@ -425,7 +549,6 @@ function startClipDrag(e, clip) {
   window.addEventListener("pointerup", onUp);
 }
 
-// drop da biblioteca na timeline
 for (const t of TRACKS) {
   laneEls[t].addEventListener("dragover", (e) => { e.preventDefault(); });
   laneEls[t].addEventListener("drop", (e) => {
@@ -438,7 +561,26 @@ for (const t of TRACKS) {
   });
 }
 
-// ═══════════════════════════ MOTOR DE REPRODUÇÃO (canvas) ═══════════════════════════
+// botões de trilha (bloquear / silenciar / ocultar)
+function buildTrackButtons() {
+  $$(".track-row").forEach((row) => {
+    const track = row.dataset.track;
+    const label = row.querySelector(".track-label");
+    const mk = (icon, title, key) => {
+      const b = document.createElement("button");
+      b.className = "t-btn"; b.textContent = icon; b.title = title;
+      b.addEventListener("click", () => {
+        state.trackState[track][key] = !state.trackState[track][key];
+        b.classList.toggle("off", state.trackState[track][key]);
+        state.dirty = true;
+      });
+      return b;
+    };
+    label.append(mk("🔒", "Bloquear trilha", "locked"), mk("🔊", "Silenciar trilha", "muted"), mk("👁", "Ocultar trilha", "hidden"));
+  });
+}
+
+// ═══════════════════════════ MOTOR DE REPRODUÇÃO ═══════════════════════════
 const monitor = $("#monitor");
 const mctx = monitor.getContext("2d");
 let lastFrame = performance.now();
@@ -446,6 +588,7 @@ let lastFrame = performance.now();
 function activeClipsAt(t) {
   return state.project.clips
     .filter((c) => t >= c.start && t < c.start + c.duration)
+    .filter((c) => !state.trackState[c.track].hidden)
     .sort((a, b) => (TRACK_ORDER[a.track] ?? 0) - (TRACK_ORDER[b.track] ?? 0));
 }
 
@@ -461,11 +604,12 @@ function syncMediaElements(t) {
     if (Math.abs(el.currentTime - target) > 0.35) {
       try {
         el.currentTime = target;
-        el.onseeked = () => { state.dirty = true; }; // redesenha quando o frame chegar
+        el.onseeked = () => { state.dirty = true; };
       } catch (e) { /* ainda carregando */ }
     }
     el.playbackRate = clip.speed;
-    el.volume = (clip.volume / 100) * state.masterVolume;
+    const muted = state.trackState[clip.track].muted;
+    el.volume = muted ? 0 : (clip.volume / 100) * state.masterVolume;
     if (state.playing && el.paused) el.play().catch(() => {});
     if (!state.playing && !el.paused) el.pause();
   }
@@ -475,19 +619,20 @@ function syncMediaElements(t) {
 }
 
 function transitionAlpha(clip, t) {
-  // progresso da entrada (0..1) nos primeiros 0.5s
   const p = clamp((t - clip.start) / 0.5, 0, 1);
   const out = clamp((clip.start + clip.duration - t) / 0.5, 0, 1);
   switch (clip.transition) {
     case "fade": case "dissolve": return Math.min(p, out);
-    case "slide": case "zoom": return 1;
     default: return 1;
   }
 }
 
 function drawFrame(t) {
   const W = state.project.width, H = state.project.height;
-  if (monitor.width !== W || monitor.height !== H) { monitor.width = W; monitor.height = H; }
+  const scale = state.qualityScale;
+  const cw = Math.max(2, Math.round(W * scale)), ch = Math.max(2, Math.round(H * scale));
+  if (monitor.width !== cw || monitor.height !== ch) { monitor.width = cw; monitor.height = ch; }
+  mctx.setTransform(scale, 0, 0, scale, 0, 0);
   mctx.fillStyle = "#000";
   mctx.fillRect(0, 0, W, H);
 
@@ -500,7 +645,6 @@ function drawFrame(t) {
     if (alpha <= 0) continue;
     mctx.save();
     mctx.globalAlpha = alpha;
-    // transição de entrada: deslizar / zoom
     const p = clamp((t - clip.start) / 0.5, 0, 1);
     let dx = 0, scaleMul = 1;
     if (clip.transition === "slide") dx = (1 - p) * W * 0.3;
@@ -541,6 +685,7 @@ function drawFrame(t) {
     mctx.restore();
   }
   mctx.filter = "none";
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
 function drawContain(src, W, H) {
@@ -590,7 +735,7 @@ function setPlaying(on) {
   state.dirty = true;
 }
 
-// ═══════════════════════════ PROPRIEDADES ═══════════════════════════
+// ═══════════════════════════ PROPRIEDADES + PROJECT INFO ═══════════════════════════
 function renderProperties() {
   const clip = getClip(state.selectedId);
   $("#props-empty").hidden = !!clip;
@@ -616,6 +761,15 @@ function renderProperties() {
     $("#prop-fontsize").value = clip.fontSize;
     $("#prop-color").value = clip.color;
   }
+}
+
+function updateProjectInfo() {
+  $("#info-name").textContent = state.project.name;
+  $("#info-resolution").textContent = `${state.project.width} × ${state.project.height}`;
+  $("#info-fps").textContent = `${state.project.fps} fps`;
+  $("#info-duration").textContent = fmtTC(projectDuration());
+  $("#info-clips").textContent = state.project.clips.length;
+  $("#project-name").textContent = state.project.name;
 }
 
 function bindProp(id, fn, event = "input") {
@@ -648,7 +802,16 @@ $("#prop-split").addEventListener("click", splitAtPlayhead);
 $("#prop-delete").addEventListener("click", deleteSelected);
 $("#prop-duplicate").addEventListener("click", duplicateSelected);
 
-// ═══════════════════════════ FILTROS & TRANSIÇÕES (biblioteca) ═══════════════════════════
+// abas do painel direito
+$("#props-tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest(".tab");
+  if (!tab) return;
+  $$("#props-tabs .tab").forEach((t) => t.classList.toggle("active", t === tab));
+  $("#ptab-info").classList.toggle("active", tab.dataset.ptab === "info");
+  $("#ptab-props").classList.toggle("active", tab.dataset.ptab === "props");
+});
+
+// ═══════════════════════════ FILTROS & TRANSIÇÕES ═══════════════════════════
 function buildPresetLists() {
   const fl = $("#filter-list");
   FILTERS.forEach((f, i) => {
@@ -668,7 +831,7 @@ function buildPresetLists() {
   TRANSITIONS.forEach((t) => {
     const b = document.createElement("button");
     b.className = "preset-item";
-    b.innerHTML = `<span class="swatch" style="background:linear-gradient(135deg,#7c5cff,#4a6cf7)"></span><span>${t.name}</span>`;
+    b.innerHTML = `<span class="swatch" style="background:linear-gradient(135deg,#00d09c,#3a6bff)"></span><span>${t.name}</span>`;
     b.addEventListener("click", () => {
       const clip = getClip(state.selectedId);
       if (!clip) { alert("Selecione um clipe na timeline primeiro."); return; }
@@ -682,25 +845,23 @@ function buildPresetLists() {
   TRANSITIONS.forEach((t) => pt.add(new Option(t.name, t.id)));
 }
 
-// ═══════════════════════════ EXPORTAÇÃO (WebM via MediaRecorder) ═══════════════════════════
-let exportState = null;
-
+// ═══════════════════════════ EXPORTAÇÃO ═══════════════════════════
 async function startExport() {
   const dur = projectDuration();
   if (!state.project.clips.length) { alert("A timeline está vazia. Adicione clipes antes de exportar."); return; }
-  openModal("Exportar vídeo", `
+  openModal("Export", `
     <div class="export-row">
       <div class="prop-group"><label>Nome do arquivo</label><input id="exp-name" type="text" value="${escapeHtml(state.project.name)}"></div>
       <div class="prop-group"><label>Qualidade</label>
         <select id="exp-quality"><option value="2.5">Alta (2.5 Mbps)</option><option value="1.2" selected>Média (1.2 Mbps)</option><option value="0.6">Leve (0.6 Mbps)</option></select>
       </div>
     </div>
-    <p class="hint">A exportação é em tempo real (WebM). O vídeo será reproduzido do início ao fim — não feche a aba durante a exportação.</p>
+    <p class="hint">A exportação é em tempo real (WebM). O vídeo será reproduzido do início ao fim — não feche o app durante a exportação.</p>
     <progress id="exp-progress" value="0" max="100"></progress>
     <p id="exp-status" class="hint">Pronto para exportar (${fmtTime(dur)} de vídeo).</p>
     <div id="exp-result"></div>
     <div class="modal-actions" style="margin-top:12px">
-      <button id="exp-start" class="btn-primary">▶ Iniciar exportação</button>
+      <button id="exp-start" class="btn-export">▶ Iniciar exportação</button>
     </div>`);
   $("#exp-start").addEventListener("click", runExport);
 }
@@ -711,9 +872,10 @@ async function runExport() {
   const dur = projectDuration();
   const status = $("#exp-status"), progress = $("#exp-progress");
   $("#exp-start").disabled = true;
+  const prevScale = state.qualityScale;
+  state.qualityScale = 1; // exporta em resolução total
 
-  // stream do canvas + áudio (best-effort)
-  const stream = monitor.captureStream(FPS);
+  const stream = monitor.captureStream(state.project.fps || 30);
   let audioCtx = null;
   try {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -736,11 +898,10 @@ async function runExport() {
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   const done = new Promise((res) => { rec.onstop = res; });
 
-  status.textContent = "Exportando… não feche a aba.";
+  status.textContent = "Exportando… não feche o app.";
   seekTo(0);
   setPlaying(true);
   rec.start(250);
-  exportState = { start: performance.now(), dur };
   const timer = setInterval(() => {
     const p = clamp((state.playhead / dur) * 100, 0, 100);
     progress.value = p;
@@ -753,6 +914,8 @@ async function runExport() {
   }, 200);
   await done;
   if (audioCtx) audioCtx.close().catch(() => {});
+  state.qualityScale = prevScale;
+  state.dirty = true;
   const blob = new Blob(chunks, { type: "video/webm" });
   const url = URL.createObjectURL(blob);
   progress.value = 100;
@@ -763,15 +926,19 @@ async function runExport() {
   $("#exp-start").disabled = false;
 }
 
-// ═══════════════════════════ SALVAR / ABRIR PROJETO ═══════════════════════════
-function saveProject() {
-  const data = JSON.stringify({ app: "Sora Editor", version: 1, project: state.project }, null, 2);
+// ═══════════════════════════ SALVAR / ABRIR ═══════════════════════════
+async function saveProject() {
+  // valida no núcleo Rust (app desktop) — ignora silenciosamente no modo web
+  const durMs = await tauriInvoke("project_duration", { json: JSON.stringify(state.project) });
+  if (durMs !== null) console.log("[Sora] duração validada pelo núcleo Rust:", durMs, "ms");
+  const data = JSON.stringify({ app: "Sora Editor", version: 2, project: state.project }, null, 2);
   const blob = new Blob([data], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = `${state.project.name}.sora.json`;
   a.click();
-  alert("Projeto salvo!\n\nNota: as mídias importadas (arquivos de vídeo/imagem/áudio) não são embutidas no arquivo — ao reabrir, reimporte os mesmos arquivos e eles serão vinculados automaticamente pelo nome.");
+  addRecent();
+  alert("Projeto salvo!\n\nNota: as mídias importadas não são embutidas no arquivo — ao reabrir, reimporte os mesmos arquivos e eles serão vinculados pelo nome.");
 }
 
 function openProjectFile(file) {
@@ -781,10 +948,7 @@ function openProjectFile(file) {
       const data = JSON.parse(reader.result);
       const p = data.project || data;
       if (!p || !Array.isArray(p.clips)) throw new Error("formato inválido");
-      pushHistory();
-      state.project = p;
-      state.selectedId = null;
-      afterProjectChange();
+      openProject(p);
       alert("Projeto aberto! Reimporte as mídias usadas para vincular os clipes.");
     } catch (e) { alert("Não foi possível abrir este arquivo de projeto."); }
   };
@@ -792,10 +956,10 @@ function openProjectFile(file) {
 }
 
 // ═══════════════════════════ DEMO ═══════════════════════════
-function loadDemo() {
+function loadDemoContent() {
   pushHistory();
-  state.project = newProject("Demo Sora Editor");
-  addColorClip(260, "Abertura", 0, 4);
+  state.project.name = "Demo Sora Editor";
+  addColorClip(160, "Abertura", 0, 4);
   addColorClip(200, "Cena 2", 4, 4);
   addColorClip(330, "Final", 8, 4);
   const title = baseClip({
@@ -814,7 +978,7 @@ function loadDemo() {
   seekTo(0);
 }
 
-// ═══════════════════════════ MODAL ═══════════════════════════
+// ═══════════════════════════ MODAIS ═══════════════════════════
 function openModal(title, html) {
   $("#modal-title").textContent = title;
   $("#modal-content").innerHTML = html;
@@ -825,7 +989,7 @@ $("#modal-close").addEventListener("click", closeModal);
 $("#modal-overlay").addEventListener("click", (e) => { if (e.target.id === "modal-overlay") closeModal(); });
 
 function showShortcuts() {
-  openModal("Atalhos de teclado", `
+  openModal("Keyboard Shortcuts", `
     <table class="kbd-table">
       <tr><td>Espaço</td><td>Reproduzir / Pausar</td></tr>
       <tr><td>J / K / L</td><td>Rebobinar / Pausar / Avançar</td></tr>
@@ -840,86 +1004,133 @@ function showShortcuts() {
     </table>`);
 }
 
+async function showAbout() {
+  const ver = (await tauriInvoke("app_version")) || "1.0.0 (modo web)";
+  openModal("Sobre o Sora Editor", `
+    <p style="line-height:1.7"><b>Sora Editor v${ver}</b> — editor de vídeo leve estilo Filmora, com núcleo em Rust (Tauri).</p>
+    <p class="hint" style="margin-top:10px">Feito para rodar bem em máquinas fracas: interface leve, sem frameworks pesados e exportação eficiente.</p>
+    <p class="hint">Modo: ${isDesktop() ? "🖥️ App desktop (Tauri)" : "🌐 Navegador (modo web)"}</p>`);
+}
+
+function showSettings() {
+  const p = state.project;
+  openModal("Project Settings", `
+    <div class="prop-group"><label>Nome do projeto</label><input id="set-name" type="text" value="${escapeHtml(p.name)}"></div>
+    <div class="export-row">
+      <div class="prop-group"><label>Resolução</label>
+        <select id="set-res">
+          <option value="1280x720" ${p.width === 1280 && p.height === 720 ? "selected" : ""}>1280×720 (HD)</option>
+          <option value="1920x1080" ${p.width === 1920 && p.height === 1080 ? "selected" : ""}>1920×1080 (Full HD)</option>
+          <option value="854x480" ${p.width === 854 && p.height === 480 ? "selected" : ""}>854×480 (Leve)</option>
+          <option value="1080x1080" ${p.width === 1080 && p.height === 1080 ? "selected" : ""}>1080×1080 (Quadrado)</option>
+          <option value="720x1280" ${p.width === 720 && p.height === 1280 ? "selected" : ""}>720×1280 (Vertical)</option>
+        </select>
+      </div>
+      <div class="prop-group"><label>Frame rate</label>
+        <select id="set-fps">${[24, 25, 30, 60].map((f) => `<option ${p.fps === f ? "selected" : ""}>${f}</option>`).join("")}</select>
+      </div>
+    </div>
+    <div class="modal-actions" style="margin-top:12px">
+      <button id="set-apply" class="btn-export">Aplicar</button>
+    </div>`);
+  $("#set-apply").addEventListener("click", () => {
+    pushHistory();
+    p.name = $("#set-name").value || "Untitled";
+    const [w, h] = $("#set-res").value.split("x").map(Number);
+    p.width = w; p.height = h;
+    p.fps = parseInt($("#set-fps").value);
+    afterProjectChange();
+    closeModal();
+  });
+}
+
 // ═══════════════════════════ EVENTOS GLOBAIS ═══════════════════════════
-// menus
 $$(".dropdown button").forEach((b) => b.addEventListener("click", () => handleAction(b.dataset.action)));
 function handleAction(action) {
   switch (action) {
-    case "new": if (confirm("Criar novo projeto? Alterações não salvas serão perdidas.")) { pushHistory(); state.project = newProject(); state.selectedId = null; afterProjectChange(); } break;
+    case "new": showStartup(); break;
     case "open": $("#project-input").click(); break;
     case "save": case "saveAs": saveProject(); break;
     case "import": $("#file-input").click(); break;
     case "export": startExport(); break;
+    case "back": case "exit": showStartup(); break;
     case "undo": undo(); break;
     case "redo": redo(); break;
     case "split": splitAtPlayhead(); break;
     case "delete": deleteSelected(); break;
     case "duplicate": duplicateSelected(); break;
-    case "demo": loadDemo(); break;
+    case "demo": loadDemoContent(); break;
     case "clear": if (confirm("Remover todos os clipes da timeline?")) { pushHistory(); state.project.clips = []; state.selectedId = null; afterProjectChange(); } break;
+    case "settings": showSettings(); break;
     case "shortcuts": showShortcuts(); break;
+    case "about": showAbout(); break;
+    case "zoomin": setZoom(state.zoom * 1.3); break;
+    case "zoomout": setZoom(state.zoom / 1.3); break;
+    case "zoomfit": zoomFit(); break;
   }
 }
 
-// abas da biblioteca
 $("#lib-tabs").addEventListener("click", (e) => {
   const tab = e.target.closest(".tab");
   if (!tab) return;
-  $$(".tab").forEach((t) => t.classList.toggle("active", t === tab));
+  $$("#lib-tabs .tab").forEach((t) => t.classList.toggle("active", t === tab));
   $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + tab.dataset.tab));
 });
+$$(".folder[data-soon]").forEach((f) => f.addEventListener("click", () => {
+  alert(`${f.dataset.soon} chega na v2.0 — por enquanto use a pasta "Mine"! 🎬`);
+}));
 
-// botões principais
 $("#btn-import").addEventListener("click", () => $("#file-input").click());
-$("#btn-demo").addEventListener("click", loadDemo);
 $("#btn-export").addEventListener("click", startExport);
 $("#btn-undo").addEventListener("click", undo);
 $("#btn-redo").addEventListener("click", redo);
+$("#btn-settings").addEventListener("click", showSettings);
 $("#file-input").addEventListener("change", (e) => { importFiles(e.target.files); e.target.value = ""; });
 $("#project-input").addEventListener("change", (e) => { if (e.target.files[0]) openProjectFile(e.target.files[0]); e.target.value = ""; });
 $$("[data-add-text]").forEach((b) => b.addEventListener("click", () => addTextClip(b.dataset.addText)));
 
 // transporte
 $("#btn-play").addEventListener("click", () => setPlaying(!state.playing));
+$("#btn-stop").addEventListener("click", () => { setPlaying(false); seekTo(0); });
 $("#btn-start").addEventListener("click", () => seekTo(0));
-$("#btn-end").addEventListener("click", () => seekTo(projectDuration()));
-$("#btn-prev-frame").addEventListener("click", () => seekTo(Math.max(0, state.playhead - 1 / FPS)));
-$("#btn-next-frame").addEventListener("click", () => seekTo(state.playhead + 1 / FPS));
+$("#btn-prev-frame").addEventListener("click", () => seekTo(Math.max(0, state.playhead - 1 / (state.project.fps || 30))));
+$("#btn-next-frame").addEventListener("click", () => seekTo(state.playhead + 1 / (state.project.fps || 30)));
 $("#seek-slider").addEventListener("input", (e) => seekTo((parseFloat(e.target.value) / 100) * projectDuration()));
-$("#volume-slider").addEventListener("input", (e) => {
-  state.masterVolume = parseInt(e.target.value) / 100;
+$("#volume-slider").addEventListener("input", (e) => { state.masterVolume = parseInt(e.target.value) / 100; state.dirty = true; });
+$("#quality-select").addEventListener("change", (e) => {
+  state.qualityScale = e.target.value === "full" ? 1 : e.target.value === "half" ? 0.5 : 0.25;
   state.dirty = true;
 });
-
-// resolução
-$("#resolution-select").addEventListener("change", (e) => {
-  const [w, h] = e.target.value.split("x").map(Number);
-  pushHistory();
-  state.project.width = w; state.project.height = h;
-  state.dirty = true;
+$("#btn-snapshot").addEventListener("click", () => {
+  drawFrame(state.playhead);
+  monitor.toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `frame-${fmtTC(state.playhead).replace(/:/g, "-")}.png`;
+    a.click();
+  });
 });
-function syncResolutionUI() {
-  $("#resolution-select").value = `${state.project.width}x${state.project.height}`;
-  $("#project-name").textContent = state.project.name;
-}
 
 // zoom
 function setZoom(z) { state.zoom = clamp(z, 4, 80); $("#zoom-slider").value = state.zoom; renderTimeline(); }
+function zoomFit() {
+  const w = $("#timeline-scroll").clientWidth - 64;
+  setZoom(w / projectDuration());
+}
 $("#zoom-slider").addEventListener("input", (e) => setZoom(parseFloat(e.target.value)));
 $("#zoom-in").addEventListener("click", () => setZoom(state.zoom * 1.3));
 $("#zoom-out").addEventListener("click", () => setZoom(state.zoom / 1.3));
-$("#zoom-fit").addEventListener("click", () => {
-  const w = $("#timeline-scroll").clientWidth - 56;
-  setZoom(w / projectDuration());
-});
+$("#zoom-fit").addEventListener("click", zoomFit);
 
 // ferramentas da timeline
 $("#tl-split").addEventListener("click", splitAtPlayhead);
 $("#tl-delete").addEventListener("click", deleteSelected);
-$("#tl-duplicate").addEventListener("click", duplicateSelected);
+$("#tl-undo").addEventListener("click", undo);
+$("#tl-redo").addEventListener("click", redo);
 $("#tl-add-text").addEventListener("click", () => addTextClip("Título"));
+$("#tl-link").addEventListener("click", () => alert("Vincular áudio/vídeo chega na v1.1! 🎬"));
 
-// drag & drop de arquivos na janela
+// drag & drop de arquivos
 let dragDepth = 0;
 window.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
 window.addEventListener("dragleave", (e) => { e.preventDefault(); if (--dragDepth <= 0) document.body.classList.remove("dragging"); });
@@ -931,6 +1142,7 @@ window.addEventListener("drop", (e) => {
 
 // teclado
 window.addEventListener("keydown", (e) => {
+  if ($("#editor").hidden) return;
   const tag = (e.target.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select" || tag === "textarea") return;
   const k = e.key;
@@ -938,8 +1150,8 @@ window.addEventListener("keydown", (e) => {
   else if (k === "j" || k === "J") seekTo(Math.max(0, state.playhead - 1));
   else if (k === "k" || k === "K") setPlaying(false);
   else if (k === "l" || k === "L") seekTo(state.playhead + 1);
-  else if (k === "ArrowLeft") seekTo(Math.max(0, state.playhead - 1 / FPS));
-  else if (k === "ArrowRight") seekTo(state.playhead + 1 / FPS);
+  else if (k === "ArrowLeft") seekTo(Math.max(0, state.playhead - 1 / (state.project.fps || 30)));
+  else if (k === "ArrowRight") seekTo(state.playhead + 1 / (state.project.fps || 30));
   else if (k === "Home") seekTo(0);
   else if (k === "End") seekTo(projectDuration());
   else if (k === "c" || k === "C") splitAtPlayhead();
@@ -954,15 +1166,21 @@ window.addEventListener("keydown", (e) => {
 
 // ═══════════════════════════ INICIALIZAÇÃO ═══════════════════════════
 buildPresetLists();
-renderTimeline();
-renderProperties();
-syncResolutionUI();
-pushHistory();
-if (loadAutosave()) {
-  afterProjectChange();
-  // avisa discretamente via título
-  $("#project-name").textContent = state.project.name + " (restaurado)";
-} else {
-  loadDemo();
-  state.history = []; state.historyIdx = -1; pushHistory();
-}
+buildTrackButtons();
+renderRecent();
+// restaura autosave como projeto recente (sem abrir automaticamente)
+try {
+  const raw = localStorage.getItem("sora-autosave");
+  if (raw) {
+    const p = JSON.parse(raw);
+    if (p && Array.isArray(p.clips) && p.clips.length && !getRecent().some((r) => r.name === p.name)) {
+      const list = getRecent();
+      list.unshift({ name: p.name, date: "restaurado automaticamente", project: p });
+      localStorage.setItem("sora-recent", JSON.stringify(list.slice(0, 12)));
+      renderRecent();
+    }
+  }
+} catch (e) { /* sem autosave */ }
+tauriInvoke("app_version").then((v) => {
+  if (v) $("#startup-version").textContent = `Sora Editor v${v} (desktop)`;
+});
