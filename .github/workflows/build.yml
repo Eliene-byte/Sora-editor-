@@ -151,9 +151,9 @@ jobs:
             ### Instalações (em anexo)
             | Plataforma | Arquivo |
             |---|---|
-            | 🪟 Windows | `Sora Editor_1.0.0_x64-setup.exe` (NSIS) e `.msi` |
-            | 🍎 macOS | `.dmg` (Apple Silicon) |
-            | 🐧 Linux | `.AppImage` e `.deb` (Ubuntu/Debian) |
+            | 🪟 Windows | `Sora.Editor_1.0.0_x64-setup.exe` (NSIS) e `Sora.Editor_1.0.0_x64_en-US.msi` |
+            | 🍎 macOS | `Sora.Editor_1.0.0_aarch64.dmg` (Apple Silicon) |
+            | 🐧 Linux | `Sora.Editor_1.0.0_amd64.deb`, `Sora.Editor_1.0.0_amd64.AppImage` e `Sora.Editor-1.0.0-1.x86_64.rpm` |
 
             ### O que tem nesta versão
             - Tela inicial estilo Filmora: New Project, proporção, Instant Mode e projetos recentes
@@ -167,5 +167,13 @@ jobs:
             ### Limitações desta v1
             - Exportação WebM em tempo real (MP4/FFmpeg fica para a v2)
             - Mídias não são embutidas no `.sora.json` — reimporte ao reabrir
+          # Só os instaladores reais: bundle/** inclui staging do
+          # AppImage/dmg (árvore extraída, ferramentas linuxdeploy etc.).
           files: |
-            dist/**/*
+            dist/**/*.exe
+            dist/**/*.msi
+            dist/**/*.dmg
+            dist/**/*.deb
+            dist/**/*.rpm
+            dist/**/*.AppImage
+            !dist/**/linuxdeploy*
