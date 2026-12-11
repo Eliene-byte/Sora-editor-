@@ -169,11 +169,13 @@ jobs:
             - Mídias não são embutidas no `.sora.json` — reimporte ao reabrir
           # Só os instaladores reais: bundle/** inclui staging do
           # AppImage/dmg (árvore extraída, ferramentas linuxdeploy etc.).
+          # O AppImage usa prefixo Sora* porque o staging baixa o
+          # linuxdeploy*.AppImage no mesmo diretório (o '!' não pegou).
           files: |
             dist/**/*.exe
             dist/**/*.msi
             dist/**/*.dmg
             dist/**/*.deb
             dist/**/*.rpm
-            dist/**/*.AppImage
+            dist/**/Sora*.AppImage
             !dist/**/linuxdeploy*
