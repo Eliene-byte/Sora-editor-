@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sora Editor</title>
+<link rel="stylesheet" href="css/styles.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎬</text></svg>">
+</head>
+<body>
+
+<!-- ════════════════════════ TELA INICIAL (Startup — estilo Filmora) ════════════════════════ -->
+<div id="startup">
+  <aside class="startup-sidebar">
+    <div class="startup-logo"><span class="logo-badge">✂</span> Sora <em>Editor</em></div>
+    <nav class="startup-nav">
+      <button class="startup-nav-item active" data-nav="create">📄 Create Project</button>
+      <button class="startup-nav-item" data-nav="cloud">☁️ Cloud Project</button>
+      <button class="startup-nav-item" data-nav="hub">💡 Creator Hub</button>
+    </nav>
+    <div class="startup-promo">
+      <div class="promo-title">Freedom to Create ✨</div>
+      <p>Edição leve, rápida e profissional — direto do seu computador.</p>
+      <button class="promo-btn" id="promo-demo">Testar demo</button>
+    </div>
+    <div class="startup-version" id="startup-version">Sora Editor v1.0</div>
+  </aside>
+
+  <main class="startup-main">
+    <div class="startup-top">
+      <label class="aspect-label">Aspect Ratio:
+        <select id="aspect-select">
+          <option value="16:9" selected>▭ 16:9 (Widescreen)</option>
+          <option value="9:16">▯ 9:16 (Vertical)</option>
+          <option value="1:1">◼ 1:1 (Quadrado)</option>
+          <option value="4:3">▭ 4:3 (Clássico)</option>
+        </select>
+      </label>
+      <button id="btn-open-project" class="btn-ghost">📂 Open Project</button>
+    </div>
+
+    <button id="btn-new-project" class="new-project-btn">
+      <span class="np-icon">⊞</span> New Project
+    </button>
+
+    <div class="mode-cards">
+      <button class="mode-card" data-mode="instant">
+        <span class="mode-icon">⚡</span><span>Instant Mode</span><small>Demo instantânea</small>
+      </button>
+      <button class="mode-card" data-mode="recorder">
+        <span class="mode-icon">🎥</span><span>Screen Recorder</span><small>Em breve</small>
+      </button>
+      <button class="mode-card" data-mode="reframe">
+        <span class="mode-icon">🔲</span><span>Auto Reframe</span><small>Em breve</small>
+      </button>
+      <button class="mode-card" data-mode="cutter">
+        <span class="mode-icon">✂️</span><span>Instant Cutter</span><small>Em breve</small>
+      </button>
+    </div>
+
+    <div class="recent-header">
+      <h3>Local Projects</h3>
+      <span class="recent-tabs">Local Projects · Instant Mode Projects</span>
+    </div>
+    <div id="recent-list" class="recent-list">
+      <div class="recent-empty">
+        <div class="empty-icon">📦</div>
+        <p>Recent Project</p>
+        <p class="hint">Nenhum projeto recente — crie um novo para começar</p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ════════════════════════ EDITOR ════════════════════════ -->
+<div id="editor" hidden>
+
+  <!-- Barra superior (estilo Filmora) -->
+  <header id="topbar">
+    <div class="brand"><span class="logo-badge">✂</span><span class="brand-name">Sora</span></div>
+    <nav class="menu">
+      <div class="menu-item">File
+        <div class="dropdown">
+          <button data-action="new">New Project</button>
+          <button data-action="open">Open Project…</button>
+          <button data-action="save">Save Project <span class="kbd">Ctrl+S</span></button>
+          <button data-action="saveAs">Save Project As…</button>
+          <hr>
+          <button data-action="import">Import Media…</button>
+          <button data-action="export">Export… <span class="kbd">Ctrl+E</span></button>
+          <hr>
+          <button data-action="back">Return to Startup window</button>
+          <button data-action="exit">Exit</button>
+        </div>
+      </div>
+      <div class="menu-item">Edit
+        <div class="dropdown">
+          <button data-action="undo">Undo <span class="kbd">Ctrl+Z</span></button>
+          <button data-action="redo">Redo <span class="kbd">Ctrl+Y</span></button>
+          <hr>
+          <button data-action="split">Split <span class="kbd">C</span></button>
+          <button data-action="delete">Delete <span class="kbd">Del</span></button>
+          <button data-action="duplicate">Duplicate</button>
+        </div>
+      </div>
+      <div class="menu-item">Tools
+        <div class="dropdown">
+          <button data-action="settings">Project Settings…</button>
+          <button data-action="demo">Load Demo</button>
+          <button data-action="clear">Clear Timeline</button>
+          <hr>
+          <button data-action="shortcuts">Keyboard Shortcuts</button>
+        </div>
+      </div>
+      <div class="menu-item">View
+        <div class="dropdown">
+          <button data-action="zoomin">Zoom In <span class="kbd">+</span></button>
+          <button data-action="zoomout">Zoom Out <span class="kbd">−</span></button>
+          <button data-action="zoomfit">Zoom to Fit</button>
+        </div>
+      </div>
+      <div class="menu-item">Help
+        <div class="dropdown">
+          <button data-action="about">About Sora Editor</button>
+        </div>
+      </div>
+    </nav>
+    <div class="topbar-center">
+      <span id="project-name">Untitled</span>
+      <span id="save-indicator" class="save-indicator" title="Salvo automaticamente">✓</span>
+    </div>
+    <div class="topbar-right">
+      <button id="btn-undo" class="icon-btn" title="Undo (Ctrl+Z)">↩</button>
+      <button id="btn-redo" class="icon-btn" title="Redo (Ctrl+Y)">↪</button>
+      <button id="btn-export" class="btn-export">Export ▾</button>
+    </div>
+  </header>
+
+  <!-- Área principal -->
+  <main id="workspace">
+
+    <!-- Painel esquerdo: mídia -->
+    <aside id="library">
+      <div class="tabs" id="lib-tabs">
+        <button class="tab active" data-tab="media">🎞 Media</button>
+        <button class="tab" data-tab="text">T Text</button>
+        <button class="tab" data-tab="filters">🎨 Filters</button>
+        <button class="tab" data-tab="transitions">✨ Transitions</button>
+      </div>
+
+      <div class="tab-panel active" id="panel-media">
+        <div class="stock-folders">
+          <button class="folder active">📁 Mine</button>
+          <button class="folder" data-soon="Filmstock">🎞 Filmstock</button>
+          <button class="folder" data-soon="Pexels">🅿 Pexels</button>
+          <button class="folder" data-soon="Giphy">🌈 Giphy</button>
+          <button class="folder" data-soon="Pixabay">🅿 Pixabay</button>
+          <button class="folder" data-soon="Unsplash">📷 Unsplash</button>
+        </div>
+        <div class="lib-actions">
+          <button id="btn-import" class="btn-accent">＋ Import Media</button>
+        </div>
+        <p class="hint">Arraste arquivos (vídeo, imagem, áudio) para cá ou clique em Import Media.</p>
+        <div id="media-grid" class="media-grid"></div>
+        <div id="media-empty" class="empty-state">
+          <div class="empty-icon">🎞️</div>
+          <p>Nenhuma mídia importada</p>
+          <p class="hint">Importe seus vídeos, fotos e áudios para começar</p>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-text">
+        <p class="hint">Clique para adicionar um texto na posição do cursor (trilha V2).</p>
+        <button class="btn-accent full" data-add-text="Título">＋ Título grande</button>
+        <button class="btn-accent full" data-add-text="Legenda">＋ Legenda</button>
+        <button class="btn-accent full" data-add-text="Créditos">＋ Créditos</button>
+      </div>
+
+      <div class="tab-panel" id="panel-filters">
+        <p class="hint">Selecione um clipe na timeline e clique num filtro para aplicar.</p>
+        <div id="filter-list" class="preset-list"></div>
+      </div>
+
+      <div class="tab-panel" id="panel-transitions">
+        <p class="hint">Selecione um clipe e clique numa transição para aplicar na entrada do clipe.</p>
+        <div id="transition-list" class="preset-list"></div>
+      </div>
+    </aside>
+
+    <!-- Centro: player -->
+    <section id="preview-area">
+      <div class="preview-toolbar">
+        <span class="preview-label">Player</span>
+        <span id="timecode" class="timecode">00:00:00:00</span>
+      </div>
+      <div id="monitor-wrap">
+        <canvas id="monitor" width="1280" height="720"></canvas>
+        <div id="monitor-empty">
+          <div class="empty-icon">▶️</div>
+          <p>Importe uma mídia e arraste para a timeline</p>
+        </div>
+      </div>
+      <div class="player-progress">
+        <input id="seek-slider" type="range" min="0" max="100" value="0" step="0.1">
+      </div>
+      <div class="playback-controls">
+        <button id="btn-start" class="icon-btn" title="Início (Home)">⏮</button>
+        <button id="btn-prev-frame" class="icon-btn" title="Frame anterior (←)">⏪</button>
+        <button id="btn-play" class="play-btn" title="Reproduzir/Pausar (Espaço)">▶</button>
+        <button id="btn-stop" class="icon-btn" title="Parar">⏹</button>
+        <button id="btn-next-frame" class="icon-btn" title="Próximo frame (→)">⏩</button>
+        <select id="quality-select" title="Qualidade da pré-visualização">
+          <option value="full">Full Quality</option>
+          <option value="half">1/2 Quality</option>
+          <option value="quarter">1/4 Quality</option>
+        </select>
+        <button id="btn-snapshot" class="icon-btn" title="Salvar frame como imagem">📷</button>
+        <span id="duration-label" class="duration-label">00:00 / 00:00</span>
+        <label class="volume-label">🔊 <input id="volume-slider" type="range" min="0" max="100" value="80"></label>
+      </div>
+    </section>
+
+    <!-- Painel direito: Project Info + Properties -->
+    <aside id="properties">
+      <div class="tabs" id="props-tabs">
+        <button class="tab active" data-ptab="info">Project Info</button>
+        <button class="tab" data-ptab="props">Properties</button>
+      </div>
+
+      <div id="ptab-info" class="ptab-panel active">
+        <dl class="info-list">
+          <div><dt>Project Name:</dt><dd id="info-name">Untitled</dd></div>
+          <div><dt>Project Files Location:</dt><dd>/</dd></div>
+          <div><dt>Resolution:</dt><dd id="info-resolution">1280 × 720</dd></div>
+          <div><dt>Frame Rate:</dt><dd id="info-fps">30 fps</dd></div>
+          <div><dt>Color Space:</dt><dd>SDR - Rec.709</dd></div>
+          <div><dt>Duration:</dt><dd id="info-duration">00:00:00:00</dd></div>
+          <div><dt>Clips:</dt><dd id="info-clips">0</dd></div>
+        </dl>
+        <button id="btn-settings" class="btn-ghost full">⚙ Project Settings…</button>
+      </div>
+
+      <div id="ptab-props" class="ptab-panel">
+        <div id="props-empty" class="empty-state">
+          <div class="empty-icon">🖱️</div>
+          <p>Selecione um clipe na timeline para editar suas propriedades</p>
+        </div>
+        <div id="props-body" hidden>
+          <div class="prop-group"><label>Nome</label><input id="prop-name" type="text"></div>
+          <div class="prop-row">
+            <div class="prop-group"><label>Início (s)</label><input id="prop-start" type="number" step="0.1" min="0"></div>
+            <div class="prop-group"><label>Duração (s)</label><input id="prop-duration" type="number" step="0.1" min="0.1"></div>
+          </div>
+          <div class="prop-row">
+            <div class="prop-group"><label>Velocidade</label>
+              <select id="prop-speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option><option>4</option></select>
+            </div>
+            <div class="prop-group"><label>Volume</label><input id="prop-volume" type="range" min="0" max="100"></div>
+          </div>
+          <div class="prop-group"><label>Opacidade <span id="prop-opacity-val"></span></label><input id="prop-opacity" type="range" min="0" max="100"></div>
+          <div class="prop-group"><label>Escala <span id="prop-scale-val"></span></label><input id="prop-scale" type="range" min="10" max="300"></div>
+          <div class="prop-row">
+            <div class="prop-group"><label>Posição X</label><input id="prop-x" type="number"></div>
+            <div class="prop-group"><label>Posição Y</label><input id="prop-y" type="number"></div>
+          </div>
+          <div class="prop-group"><label>Rotação (°)</label><input id="prop-rotation" type="range" min="-180" max="180"></div>
+          <div class="prop-group"><label>Filtro</label><select id="prop-filter"></select></div>
+          <div class="prop-group"><label>Transição de entrada</label><select id="prop-transition"></select></div>
+          <div id="text-props" hidden>
+            <div class="prop-group"><label>Texto</label><input id="prop-text" type="text"></div>
+            <div class="prop-row">
+              <div class="prop-group"><label>Tamanho</label><input id="prop-fontsize" type="number" min="12" max="300"></div>
+              <div class="prop-group"><label>Cor</label><input id="prop-color" type="color"></div>
+            </div>
+          </div>
+          <div class="prop-actions">
+            <button id="prop-split" class="btn-ghost">✂ Dividir</button>
+            <button id="prop-duplicate" class="btn-ghost">⧉ Duplicar</button>
+            <button id="prop-delete" class="btn-danger">🗑 Excluir</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Timeline (estilo Filmora) -->
+  <section id="timeline">
+    <div class="timeline-toolbar">
+      <button id="tl-split" class="tool-btn" title="Dividir no cursor (C)">✂</button>
+      <button id="tl-delete" class="tool-btn" title="Excluir (Del)">🗑</button>
+      <button id="tl-undo" class="tool-btn" title="Desfazer (Ctrl+Z)">↩</button>
+      <button id="tl-redo" class="tool-btn" title="Refazer (Ctrl+Y)">↪</button>
+      <button id="tl-add-text" class="tool-btn" title="Adicionar texto">T</button>
+      <button id="tl-link" class="tool-btn" title="Vincular áudio/vídeo (em breve)">🔗</button>
+      <span class="spacer"></span>
+      <span class="zoom-label">Zoom</span>
+      <button id="zoom-out" class="tool-btn">−</button>
+      <input id="zoom-slider" type="range" min="4" max="80" value="20">
+      <button id="zoom-in" class="tool-btn">＋</button>
+      <button id="zoom-fit" class="tool-btn" title="Ajustar à tela">⤢</button>
+    </div>
+    <div id="timeline-scroll">
+      <div id="timeline-content">
+        <div id="ruler"><div id="playhead"><span class="playhead-handle">✂</span></div></div>
+        <div class="track-row" data-track="V2"><span class="track-label">V2</span><div class="track-lane" id="lane-V2"></div></div>
+        <div class="track-row" data-track="V1"><span class="track-label">V1</span><div class="track-lane" id="lane-V1"></div></div>
+        <div class="track-row" data-track="A1"><span class="track-label">A1</span><div class="track-lane" id="lane-A1"></div></div>
+      </div>
+    </div>
+    <div class="timeline-hint">Arraste clipes para mover · arraste as bordas para cortar · clique na régua para mover o cursor · <b>Espaço</b> reproduz · <b>C</b> divide · <b>Del</b> exclui</div>
+  </section>
+</div>
+
+<!-- ══════════ MODAIS ══════════ -->
+<div id="modal-overlay" hidden>
+  <div id="modal-box">
+    <h2 id="modal-title">Exportar</h2>
+    <div id="modal-content"></div>
+    <div class="modal-actions">
+      <button id="modal-close" class="btn-ghost">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="file-input" multiple accept="video/*,image/*,audio/*" hidden>
+<input type="file" id="project-input" accept=".sora.json,application/json" hidden>
+
+<script src="js/app.js"></script>
+</body>
+</html>

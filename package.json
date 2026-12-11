@@ -1,0 +1,14 @@
+{
+  "name": "sora-editor",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Sora Editor — editor de vídeo leve estilo Filmora (app desktop Tauri + Rust)",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

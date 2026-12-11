@@ -1,0 +1,20 @@
+# Dependências e builds
+node_modules/
+dist/
+build/
+target/
+src-tauri/target/
+src-tauri/gen/
+
+# Arquivos de projeto locais (mídias nunca entram no git)
+*.sora.json
+*.webm
+*.mp4
+*.mov
+*.mkv
+
+# Sistema / editores
+.DS_Store
+.vscode/
+.idea/
+*.log
