@@ -221,8 +221,10 @@ mod tests {
 
     #[test]
     fn parses_frontend_json() {
-        // JSON exatamente como o frontend salva (segundos, nomes web)
-        let json = r#"{
+        // JSON exatamente como o frontend salva (segundos, nomes web).
+        // r## porque o JSON contém "#ffffff" — com r# o literal
+        // terminaria errado em `"#`.
+        let json = r##"{
             "name": "Demo", "width": 1280, "height": 720,
             "clips": [{
                 "id": "abc", "type": "video", "mediaId": "m1", "name": "clipe",
@@ -231,7 +233,7 @@ mod tests {
                 "x": 0, "y": 0, "rotation": 0, "filter": "none", "transition": "fade",
                 "text": "", "fontSize": 64, "color": "#ffffff", "hue": 260
             }]
-        }"#;
+        }"##;
         let p: Project = serde_json::from_str(json).unwrap();
         assert_eq!(p.fps, 30); // default
         assert_eq!(p.duration_ms(), 10_000); // 1.5s + 8.5s

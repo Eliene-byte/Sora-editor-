@@ -7,6 +7,9 @@ license = "MIT"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+
+# só os testes usam serde_json (a leitura do JSON do frontend é via serde)
+[dev-dependencies]
 serde_json = "1"
 
 [lib]
