@@ -59,8 +59,39 @@ jobs:
       - name: Instalar dependências JS (Tauri CLI)
         run: npm ci
 
+      # Checagem rápida do núcleo: falha aqui = erro em core/ (não no app)
+      - name: Checar o núcleo Rust (cargo check)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check --manifest-path core/Cargo.toml --all-targets 2>&1 | tee check-core.log
+
       - name: Compilar o app (Tauri build)
-        run: npx tauri build
+        shell: bash
+        run: |
+          set -o pipefail
+          npx tauri build 2>&1 | tee build.log
+
+      # Expõe o erro real como anotação (API) + resumo da run,
+      # já que o log completo fica atrás de redirect bloqueado.
+      - name: Expor erro da compilação
+        if: failure()
+        shell: bash
+        run: |
+          for f in check-core.log build.log; do
+            [ -f "$f" ] || continue
+            ERR="$(grep -B1 -A8 -E '^error' "$f" | head -c 3000)"
+            if [ -z "$ERR" ]; then ERR="$(tail -c 2000 "$f")"; fi
+            {
+              echo "### Erro em \`$f\`"
+              echo '```'
+              printf '%s\n' "$ERR"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            MSG="$(grep -E '^error' "$f" | head -10 | tr '\n' ' ')"
+            if [ -z "$MSG" ]; then MSG="$(tail -c 500 "$f" | tr '\n' ' ')"; fi
+            printf '::error title=falha na compilacao (%s)::%s\n' "$f" "$(printf '%s' "$MSG" | head -c 3800)"
+          done
 
       - name: Enviar instaladores como artefato
         uses: actions/upload-artifact@v4

@@ -4,9 +4,7 @@
   "version": "1.0.0",
   "identifier": "com.sora.editor",
   "build": {
-    "frontendDist": "../src",
-    "beforeDevCommand": "",
-    "beforeBuildCommand": ""
+    "frontendDist": "../src"
   },
   "app": {
     "windows": [
@@ -33,7 +31,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "category": "Multimedia",
     "shortDescription": "Editor de vídeo leve estilo Filmora",
     "longDescription": "Sora Editor: edição de vídeo fácil como o Filmora e poderosa como o Premiere, ultraleve para máquinas fracas."
   }
