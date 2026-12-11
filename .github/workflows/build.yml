@@ -3,6 +3,9 @@
 # Gera instaladores para Windows, macOS e Linux a cada push na main
 # e em tags v* (releases). Também pode ser executado manualmente
 # (aba Actions → "Build Sora Editor" → Run workflow).
+#
+# Em caso de falha, o erro é publicado como ANOTAÇÃO (::error) e no
+# STEP SUMMARY da run — assim é possível diagnosticar sem baixar o log.
 # ════════════════════════════════════════════════════════════════════════
 name: Build Sora Editor
 
@@ -59,39 +62,51 @@ jobs:
       - name: Instalar dependências JS (Tauri CLI)
         run: npm ci
 
-      # Checagem rápida do núcleo: falha aqui = erro em core/ (não no app)
+      # Checagem rápida do núcleo: falha aqui = erro em core/.
+      # Em caso de falha publica o fim do log como anotação + resumo.
       - name: Checar o núcleo Rust (cargo check)
         shell: bash
         run: |
+          set +e
           set -o pipefail
           cargo check --manifest-path core/Cargo.toml --all-targets 2>&1 | tee check-core.log
+          CODE=$?
+          if [ "$CODE" -ne 0 ]; then
+            {
+              echo "### ❌ cargo check do núcleo falhou (exit $CODE)"
+              echo '```'
+              tail -c 6000 check-core.log 2>/dev/null || echo "(log não encontrado)"
+              echo
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+            MSG=$(tail -c 3400 check-core.log 2>/dev/null | tr -d '\r' | tr '\n' '~' | sed 's/%/%25/g')
+            [ -z "$MSG" ] && MSG="(log vazio - veja o step summary)"
+            echo "::error title=cargo check falhou (exit $CODE)::${MSG}"
+            exit "$CODE"
+          fi
+          echo "✅ núcleo Rust OK" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Compilar o app (Tauri build)
         shell: bash
         run: |
+          set +e
           set -o pipefail
           npx tauri build 2>&1 | tee build.log
-
-      # Expõe o erro real como anotação (API) + resumo da run,
-      # já que o log completo fica atrás de redirect bloqueado.
-      - name: Expor erro da compilação
-        if: failure()
-        shell: bash
-        run: |
-          for f in check-core.log build.log; do
-            [ -f "$f" ] || continue
-            ERR="$(grep -B1 -A8 -E '^error' "$f" | head -c 3000)"
-            if [ -z "$ERR" ]; then ERR="$(tail -c 2000 "$f")"; fi
+          CODE=$?
+          if [ "$CODE" -ne 0 ]; then
             {
-              echo "### Erro em \`$f\`"
+              echo "### ❌ tauri build falhou (exit $CODE)"
               echo '```'
-              printf '%s\n' "$ERR"
+              tail -c 6000 build.log 2>/dev/null || echo "(log não encontrado)"
+              echo
               echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            MSG="$(grep -E '^error' "$f" | head -10 | tr '\n' ' ')"
-            if [ -z "$MSG" ]; then MSG="$(tail -c 500 "$f" | tr '\n' ' ')"; fi
-            printf '::error title=falha na compilacao (%s)::%s\n' "$f" "$(printf '%s' "$MSG" | head -c 3800)"
-          done
+            } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null
+            MSG=$(tail -c 3400 build.log 2>/dev/null | tr -d '\r' | tr '\n' '~' | sed 's/%/%25/g')
+            [ -z "$MSG" ] && MSG="(log vazio - veja o step summary)"
+            echo "::error title=tauri build falhou (exit $CODE)::${MSG}"
+            exit "$CODE"
+          fi
+          echo "✅ tauri build OK" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Enviar instaladores como artefato
         uses: actions/upload-artifact@v4
