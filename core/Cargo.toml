@@ -1,0 +1,14 @@
+[package]
+name = "sora-core"
+version = "1.0.0"
+edition = "2021"
+description = "Núcleo do Sora Editor — modelo de projeto, timeline e exportação (Rust)"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lib]
+name = "sora_core"
+path = "src/lib.rs"
